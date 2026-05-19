@@ -776,6 +776,98 @@ describe("summary/aggregator", () => {
     expect(onExternalUserInput).not.toHaveBeenCalled();
   });
 
+  it("suppresses external user input notifications for synthetic plugin continuation prompts", async () => {
+    const onExternalUserInput = vi.fn();
+    summaryAggregator.setOnExternalUserInput(onExternalUserInput);
+    summaryAggregator.setSession("session-1");
+
+    summaryAggregator.processEvent({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part-synthetic-1",
+          sessionID: "session-1",
+          messageID: "message-synthetic-1",
+          type: "text",
+          text: "Continue working through the remaining todos",
+          synthetic: true,
+          time: { start: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    summaryAggregator.processEvent({
+      type: "message.updated",
+      properties: {
+        info: {
+          id: "message-synthetic-1",
+          sessionID: "session-1",
+          role: "user",
+          time: { created: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(onExternalUserInput).not.toHaveBeenCalled();
+  });
+
+  it("still emits external user input when at least one text part is not synthetic", async () => {
+    const onExternalUserInput = vi.fn();
+    summaryAggregator.setOnExternalUserInput(onExternalUserInput);
+    summaryAggregator.setSession("session-1");
+
+    summaryAggregator.processEvent({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part-synthetic-mix",
+          sessionID: "session-1",
+          messageID: "message-mixed-1",
+          type: "text",
+          text: "Auto-generated context",
+          synthetic: true,
+          time: { start: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    summaryAggregator.processEvent({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part-real-mix",
+          sessionID: "session-1",
+          messageID: "message-mixed-1",
+          type: "text",
+          text: "Real follow-up from the user",
+          time: { start: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    summaryAggregator.processEvent({
+      type: "message.updated",
+      properties: {
+        info: {
+          id: "message-mixed-1",
+          sessionID: "session-1",
+          role: "user",
+          time: { created: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(onExternalUserInput).toHaveBeenCalledWith(
+      "session-1",
+      "message-mixed-1",
+      expect.stringContaining("Real follow-up from the user"),
+    );
+  });
+
   it("combines multiple text parts into a single final message", () => {
     const onPartial = vi.fn();
     const onComplete = vi.fn();

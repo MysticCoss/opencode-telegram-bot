@@ -233,6 +233,7 @@ class SummaryAggregator {
   private thinkingFiredForMessages: Set<string> = new Set();
   private deliveredExternalUserMessageIds: Set<string> = new Set();
   private knownTextPartIds: Map<string, Set<string>> = new Map();
+  private syntheticTextPartIds: Map<string, Set<string>> = new Map();
   private bot: Bot | null = null;
   private chatId: number | null = null;
   private typingTimer: ReturnType<typeof setInterval> | null = null;
@@ -458,6 +459,7 @@ class SummaryAggregator {
     this.processedToolStates.clear();
     this.thinkingFiredForMessages.clear();
     this.deliveredExternalUserMessageIds.clear();
+    this.syntheticTextPartIds.clear();
     this.trackedSessionParents.clear();
     this.subagentStates.clear();
     this.subagentOrder = [];
@@ -1185,6 +1187,14 @@ class SummaryAggregator {
     if (part.type === "text") {
       this.registerKnownTextPart(messageID, part.id);
       this.registerTextPart(messageID, part.id);
+      if (part.synthetic === true) {
+        let syntheticParts = this.syntheticTextPartIds.get(messageID);
+        if (!syntheticParts) {
+          syntheticParts = new Set();
+          this.syntheticTextPartIds.set(messageID, syntheticParts);
+        }
+        syntheticParts.add(part.id);
+      }
     }
 
     const deltaFromUpdated = (event.properties as { delta?: unknown }).delta;
@@ -1413,6 +1423,15 @@ class SummaryAggregator {
       return;
     }
 
+    if (this.isSyntheticOnlyUserMessage(messageId)) {
+      logger.debug(
+        `[Aggregator] Suppressing external user input notification for synthetic message: ${messageId}`,
+      );
+      this.deliveredExternalUserMessageIds.add(messageId);
+      this.cleanupCompletedMessage(messageId);
+      return;
+    }
+
     const messageText = this.getCombinedMessageText(messageId).trim();
     if (!messageText) {
       return;
@@ -1433,11 +1452,29 @@ class SummaryAggregator {
     });
   }
 
+  private isSyntheticOnlyUserMessage(messageId: string): boolean {
+    const knownParts = this.knownTextPartIds.get(messageId);
+    if (!knownParts || knownParts.size === 0) {
+      return false;
+    }
+    const syntheticParts = this.syntheticTextPartIds.get(messageId);
+    if (!syntheticParts || syntheticParts.size === 0) {
+      return false;
+    }
+    for (const partId of knownParts) {
+      if (!syntheticParts.has(partId)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private cleanupCompletedMessage(messageId: string): void {
     this.textMessageStates.delete(messageId);
     this.messages.delete(messageId);
     this.partHashes.delete(messageId);
     this.knownTextPartIds.delete(messageId);
+    this.syntheticTextPartIds.delete(messageId);
 
     if (this.textMessageStates.size === 0) {
       logger.debug("[Aggregator] No more active messages, stopping typing indicator");
